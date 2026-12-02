@@ -1107,13 +1107,14 @@ function extractSentence(text: string, start: number, end: number): string {
   return (left + text.slice(start, end) + right).trim()
 }
 
-export function detectCategory(text: string): ContractCategory {
-  const rentHits = (text.match(/租赁|出租[人方]|承租[人方]|租金|押金|退租|房东|转租|居住证/g) || []).length
-  const empHits = (text.match(/劳动合同|试用期|录用通知|offer|用人单位|五险一金|社保|竞业|年终奖|加班费|调岗|辞退|年休假/gi) || []).length
-  const projHits = (text.match(/装修|工程款|增项|竣工|发包方|承包方|定金|预付款|源文件|工期|预付卡|储值卡|会员卡|充值|外包|接单|委托设计|项目款/g) || []).length
-  if (empHits >= rentHits && empHits >= projHits && empHits > 0) return 'employment'
-  if (projHits >= rentHits && projHits > empHits && projHits > 0) return 'project'
-  return 'rent'
+export function detectCategory(text: string, fallback: ContractCategory = 'rent'): ContractCategory {
+  const rentHits = (text.match(/房屋租赁|租赁合同|出租[人方]|承租[人方]|月租金|租金|押金|退租|房东|二房东|转租|物业费|居住证/g) || []).length
+  const empHits = (text.match(/劳动合同|劳动者|劳动关系|试用期|录用通知|offer|用人单位|五险一金|社会保险|社保|公积金|竞业|年终奖|加班费|劳动报酬|基本工资|调岗|辞退|离职证明|规章制度|员工手册|年休假/gi) || []).length
+  const projHits = (text.match(/装修|装饰工程|工程款|增项|竣工|发包方|承包方|定金|预付款|源文件|工期|预付卡|储值卡|会员卡|充值|外包|接单|委托设计|委托开发|项目款/g) || []).length
+  if (empHits > 0 && empHits >= rentHits && empHits >= projHits) return 'employment'
+  if (projHits > 0 && projHits >= rentHits && projHits > empHits) return 'project'
+  if (rentHits > 0) return 'rent'
+  return fallback
 }
 
 export function buildSupplementMarkdown(

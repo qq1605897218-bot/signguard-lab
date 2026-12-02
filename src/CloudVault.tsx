@@ -32,6 +32,7 @@ type Props = {
   handover: HandoverCheck[]
   defaultTitle: string
   defaultCounterparty: string
+  counterpartyPlaceholder?: string
   onAuthSuccess: (user: CloudUser) => void
   onLogout: () => Promise<void>
   onRefreshAudits: () => Promise<void>
@@ -59,6 +60,7 @@ export function CloudVault({
   handover,
   defaultTitle,
   defaultCounterparty,
+  counterpartyPlaceholder,
   onAuthSuccess,
   onLogout,
   onRefreshAudits,
@@ -271,7 +273,7 @@ export function CloudVault({
                 <Sparkles size={16} />
                 <div>
                   <strong>登录你的 SignGuard 云端保险箱</strong>
-                  <span>跨设备保存脱敏合同体检报告、AI 精审记录、交割留证清单、退租/试用期倒计时与只读分享链接。</span>
+                  <span>跨设备保存脱敏合同体检报告、AI 精审记录、签前留证清单、关键履约倒计时与只读分享链接。</span>
                 </div>
               </div>
 
@@ -366,8 +368,8 @@ export function CloudVault({
                     <input type="text" maxLength={100} value={title} onChange={e => setTitle(e.target.value)} />
                   </label>
                   <label className="cv-field">
-                    <span>对方公司 / 房东标签</span>
-                    <input type="text" maxLength={80} placeholder="如：张江广兰路二房东 / 某科技公司" value={counterpartyTag} onChange={e => setCounterpartyTag(e.target.value)} />
+                    <span>对方单位 / 签约方标签</span>
+                    <input type="text" maxLength={80} placeholder={counterpartyPlaceholder || '如：签约方名称或门店标签'} value={counterpartyTag} onChange={e => setCounterpartyTag(e.target.value)} />
                   </label>
                 </div>
 
@@ -407,9 +409,9 @@ export function CloudVault({
                       value={catFilter}
                       options={[
                         { value: 'all', label: '全部类型' },
-                        { value: 'rent', label: '租房合同' },
-                        { value: 'employment', label: '职场 Offer' },
-                        { value: 'project', label: '装修与外包' },
+                        { value: 'rent', label: CATEGORY_META.rent.shortLabel },
+                        { value: 'employment', label: CATEGORY_META.employment.shortLabel },
+                        { value: 'project', label: CATEGORY_META.project.shortLabel },
                       ]}
                       onChange={setCatFilter}
                     />
@@ -418,7 +420,7 @@ export function CloudVault({
 
                 <div className="cv-search-input">
                   <Search size={14} />
-                  <input type="text" placeholder="搜索档案标题、房东/公司或备注…" value={searchText} onChange={e => setSearchText(e.target.value)} />
+                  <input type="text" placeholder="搜索档案标题、签约方或备注…" value={searchText} onChange={e => setSearchText(e.target.value)} />
                 </div>
 
                 {loadingAudits ? (

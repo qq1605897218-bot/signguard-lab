@@ -24,7 +24,7 @@ export function HighlightedContract({ text, findings, activeFindingId, onSelectF
   if (!text.trim()) {
     return (
       <div className="sg-highlight-empty">
-        粘贴合同正文、上传文档，或点击上方「真实踩坑样本」，即可在此查看逐句红黄高亮排雷定位。
+        粘贴合同正文、上传文档，或点击上方「载入踩坑样本」，即可在此查看逐句红黄高亮排雷定位。
       </div>
     )
   }

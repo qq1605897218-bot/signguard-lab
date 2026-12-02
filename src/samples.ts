@@ -22,9 +22,9 @@ export const CATEGORY_META: Record<
   },
   employment: {
     label: '劳动合同 / Offer / 竞业',
-    shortLabel: '职场 Offer',
+    shortLabel: '劳动合同',
     accent: '#4F468C',
-    desc: '试用期上限与 80% 底薪、薪资拆分绩效、最低基数社保、无条件调岗与霸王竞业协议',
+    desc: '核对试用期上限与底薪、薪资拆分、社保基数、调岗降薪与竞业违约金',
   },
   project: {
     label: '装修 / 预付卡 / 外包接单',
@@ -143,7 +143,7 @@ export function defaultHandoverChecks(category: ContractCategory): HandoverCheck
     return [
       { id: 'offer-stamp', title: '留存盖公章的书面 Offer 与完整劳动合同原件', detail: '拒绝签空白合同；签完后务必当场拿走双方签字盖章的个人留存联。', checked: false, note: '' },
       { id: 'salary-written', title: '核对基本工资、绩效与年终奖是否写入正式合同', detail: '口头承诺的“15 薪/保底绩效”不写入书面文件，争议时极难举证。', checked: false, note: '' },
-      { id: 'social-base', title: '确认社保与公积金缴纳基数、比例及起缴月份', detail: '确认入职首月是否起缴，上海公积金标准比例为 7%（另可确认有无补充公积金）。', checked: false, note: '' },
+      { id: 'social-base', title: '确认社保与公积金缴纳基数、比例及起缴月份', detail: '确认入职首月是否起缴，核对各地标准公积金比例（一般 5%–12%）及有无补充公积金。', checked: false, note: '' },
       { id: 'noncompete-confirm', title: '单独核对是否夹带《竞业限制协议》', detail: '非高管/核心涉密岗尽量拒绝签竞业；若必须签，务必写明离职月补偿标准与单方解除权。', checked: false, note: '' },
     ]
   }

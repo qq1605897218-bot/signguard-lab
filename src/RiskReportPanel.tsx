@@ -3,6 +3,7 @@ import {
   AlertTriangle, Bot, Check, ChevronDown, ChevronUp, ClipboardList, Copy, Download,
   ImageDown, LocateFixed, MessageSquareQuote, ShieldAlert, ShieldCheck, Sparkles,
 } from 'lucide-react'
+import { CATEGORY_META } from './samples'
 import type { AiDeepReview, AuditReport, ScriptTone } from './types'
 
 type Props = {
@@ -45,6 +46,10 @@ export function RiskReportPanel({
     if (linkedFinding) setExpandedId(linkedFinding.id)
   }, [linkedFinding])
 
+  useEffect(() => {
+    setExpandedId(prev => (prev && report.findings.some(f => f.id === prev) ? prev : (report.findings[0]?.id ?? null)))
+  }, [report.findings])
+
   const scoreTone = report.score < 45 ? 'high' : report.score < 70 ? 'warn' : 'ok'
   const toneIndex = TONES.findIndex(t => t.id === tone)
 
@@ -53,8 +58,8 @@ export function RiskReportPanel({
       {/* Score & Verdict Card */}
       <section className={'sg-card sg-score-card tone-' + scoreTone}>
         <div className="sg-report-title">
-          <span>合同体检报告</span>
-          <h2>{title || '未命名合同'}</h2>
+          <span>{CATEGORY_META[report.category].shortLabel} · 体检报告</span>
+          <h2>{title || `未命名${CATEGORY_META[report.category].shortLabel}`}</h2>
         </div>
         <div className="sg-score-top">
           <div className="sg-score-ring" style={{ ['--pct' as string]: `${report.score}%` }}>
@@ -282,7 +287,7 @@ export function RiskReportPanel({
             <Check size={18} />
             <div>
               <strong>核心保护条款已基本覆盖</strong>
-              <p>建议签约前再确认交割留证清单与付款账户信息。</p>
+              <p>建议签约前再核对「留证」页的签前清单与关键履约节点。</p>
             </div>
           </div>
         ) : (

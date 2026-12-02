@@ -106,7 +106,10 @@ function verifyAudits(engine, samples, redact) {
   for (const [category, text, ruleId] of clauses) {
     assert.deepEqual(engine.runDeterministicAudit(text, category).findings.map(f => f.ruleId), ruleId ? [ruleId] : [], text)
   }
-  console.log(`✓ ${engine.RULE_COUNT} trap rules, ${engine.MISSING_CHECK_COUNT} protection checks; daily-fee boundary verified`)
+  assert.equal(engine.detectCategory('劳动合同_示例.pdf\n双方协商确定工作岗位与基本工资。', 'rent'), 'employment')
+  assert.equal(engine.detectCategory('普通协议正文，无明显行业词。', 'employment'), 'employment')
+  assert.equal(engine.detectCategory('普通协议正文，无明显行业词。', 'project'), 'project')
+  console.log(`✓ ${engine.RULE_COUNT} trap rules, ${engine.MISSING_CHECK_COUNT} protection checks; daily-fee & category-isolation verified`)
 }
 
 async function verifySources() {
