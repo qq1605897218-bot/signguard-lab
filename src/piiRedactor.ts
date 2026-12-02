@@ -60,9 +60,9 @@ export function redactContractPii(rawText: string): PiiSummary {
     },
   )
 
-  // 6. Specific building/unit/room numbers in addresses (e.g., 18弄6号楼1203室 / 3栋2单元801)
+  // 6. Specific building/unit/room numbers in addresses (e.g., 888弄12号楼1508室 / 3栋2单元801)
   text = text.replace(
-    /(\d{1,4}\s*(?:弄|号楼|幢|栋)\s*(?:\d{1,3}\s*(?:单元|号)\s*)?\d{2,4}\s*室?)/g,
+    /(?:\d{1,4}\s*弄(?:\s*\d{1,3}\s*(?:号楼|幢|栋|号))?(?:\s*\d{1,3}\s*单元)?(?:\s*\d{2,4}\s*室)?|\d{1,4}\s*(?:号楼|幢|栋)(?:\s*\d{1,3}\s*单元)?(?:\s*\d{2,4}\s*室)?)/g,
     () => {
       counts.address++
       return '[门牌室号已脱敏]'
