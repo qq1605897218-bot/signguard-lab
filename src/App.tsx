@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import {
   Bookmark, CalendarClock, Camera, CheckCheck, CheckSquare, Cloud, Eye, EyeOff, FileText,
-  FileUp, Home, Lock, Monitor, Plus, Shield, ShieldCheck, Smartphone, Sparkles, Square,
+  FileUp, Images, Lock, Plus, Shield, ShieldCheck, Square,
   Trash2, X,
 } from 'lucide-react'
 import { HighlightedContract } from './HighlightedContract'
 import { RiskReportPanel } from './RiskReportPanel'
 import { CloudVault } from './CloudVault'
 import { CustomSelect } from './CustomSelect'
+import { ShellHeader } from './ShellHeader'
 import {
   ApiError,
   cloudApi,
@@ -16,15 +17,44 @@ import {
   type SavedAuditDetail,
   type SavedAuditSummary,
 } from './cloudApi'
-import { extractTextFromDocument, prepareImageForOcr } from './fileParser'
+import { extractTextFromDocument, getOcrPageCount, MAX_OCR_PAGES, recognizePhotoPages } from './fileParser'
+import { downloadReportImage } from './reportImage'
 import { redactContractPii } from './piiRedactor'
 import { detectCategory, runDeterministicAudit } from './ruleEngine'
 import { CATEGORY_META, defaultDeadlines, defaultHandoverChecks, SAMPLE_CONTRACTS } from './samples'
 import type { AiDeepReview, ContractCategory, DeadlineItem, HandoverCheck } from './types'
 
 type MiniTab = 'input' | 'report' | 'guard' | 'vault'
+type FindingLink = { id: string; target: 'input' | 'report' }
+
+const miniTabs = [
+  { id: 'report', label: '排雷', icon: Shield },
+  { id: 'input', label: '原文', icon: FileText },
+  { id: 'guard', label: '留证', icon: CalendarClock },
+  { id: 'vault', label: '档案', icon: Cloud },
+] as const
+
+function scrollToTop() {
+  // Scroll after a tab or shell switch has committed its new layout.
+  requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: 'instant' }))
+}
 
 const LOCAL_KEY = 'signguard.workspace.v1'
+
+function readDraft() {
+  const sample = SAMPLE_CONTRACTS[0]
+  let saved: Record<string, unknown> | null = null
+  try { saved = JSON.parse(localStorage.getItem(LOCAL_KEY) || 'null') } catch { /* storage may be unavailable */ }
+  const rawText = typeof saved?.rawText === 'string' ? saved.rawText : sample.content
+  const category: ContractCategory = saved?.category === 'employment' || saved?.category === 'project' ? saved.category : 'rent'
+  return {
+    category,
+    rawText,
+    title: typeof saved?.docTitle === 'string' ? saved.docTitle : sample.title,
+    counterparty: typeof saved?.counterparty === 'string' ? saved.counterparty :
+      SAMPLE_CONTRACTS.find(s => s.content === rawText)?.counterparty ?? '',
+  }
+}
 
 async function copyToClipboard(value: string): Promise<boolean> {
   try {
@@ -53,40 +83,22 @@ function daysUntil(dateStr: string): number | null {
 }
 
 export default function App() {
-  const initialSample = SAMPLE_CONTRACTS[0]
-  const [shellMode, setShellMode] = useState<'desktop' | 'miniapp'>(() =>
-    typeof window !== 'undefined' && window.innerWidth < 860 ? 'miniapp' : 'desktop',
-  )
+  const [draft] = useState(readDraft)
+  const [shellMode, setShellMode] = useState<'desktop' | 'miniapp'>('miniapp')
   const [miniTab, setMiniTab] = useState<MiniTab>('report')
-  const [category, setCategory] = useState<ContractCategory>(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem(LOCAL_KEY) || 'null')
-      if (saved?.category && ['rent', 'employment', 'project'].includes(saved.category)) return saved.category
-    } catch { /* ignore */ }
-    return initialSample.category
-  })
-  const [rawText, setRawText] = useState<string>(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem(LOCAL_KEY) || 'null')
-      if (typeof saved?.rawText === 'string' && saved.rawText.trim()) return saved.rawText
-    } catch { /* ignore */ }
-    return initialSample.content
-  })
-  const [docTitle, setDocTitle] = useState<string>(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem(LOCAL_KEY) || 'null')
-      if (typeof saved?.docTitle === 'string') return saved.docTitle
-    } catch { /* ignore */ }
-    return initialSample.title
-  })
-  const [counterparty, setCounterparty] = useState<string>(initialSample.counterparty)
+  const [category, setCategory] = useState<ContractCategory>(draft.category)
+  const [rawText, setRawText] = useState<string>(draft.rawText)
+  const [docTitle, setDocTitle] = useState<string>(draft.title)
+  const [counterparty, setCounterparty] = useState<string>(draft.counterparty)
   const [maskPii, setMaskPii] = useState(true)
   const [editorMode, setEditorMode] = useState<'highlight' | 'edit'>('highlight')
-  const [activeFindingId, setActiveFindingId] = useState<string | null>(null)
+  const [findingLink, setFindingLink] = useState<FindingLink | null>(null)
+  const activeFindingId = findingLink?.id ?? null
 
   const [aiReview, setAiReview] = useState<AiDeepReview | null>(null)
   const [aiLoading, setAiLoading] = useState(false)
-  const [ocrLoading, setOcrLoading] = useState(false)
+  const [ocrProgress, setOcrProgress] = useState('')
+  const [exporting, setExporting] = useState(false)
   const [fileLoading, setFileLoading] = useState(false)
 
   const [deadlines, setDeadlines] = useState<DeadlineItem[]>(() => defaultDeadlines(category))
@@ -111,8 +123,39 @@ export default function App() {
 
   const docInputRef = useRef<HTMLInputElement>(null)
   const ocrInputRef = useRef<HTMLInputElement>(null)
+  const galleryInputRef = useRef<HTMLInputElement>(null)
+  const importJob = useRef<AbortController | null>(null)
+  const reviewVersion = useRef(0)
 
   const notify = useCallback((msg: string) => setToast(msg), [])
+  const cancelImport = useCallback(() => {
+    importJob.current?.abort()
+    importJob.current = null
+    setOcrProgress('')
+    setFileLoading(false)
+  }, [])
+
+  useEffect(() => () => importJob.current?.abort(), [])
+  useEffect(() => {
+    reviewVersion.current++
+    setAiLoading(false)
+  }, [rawText, category])
+
+  const selectFinding = (id: string, target: FindingLink['target']) => {
+    setEditorMode('highlight')
+    setMiniTab(target)
+    setFindingLink({ id, target })
+  }
+  useEffect(() => {
+    if (!findingLink) return
+    const attribute = findingLink.target === 'input' ? 'data-finding-id' : 'data-card-id'
+    const target = document.querySelector<HTMLElement>(`[${attribute}="${CSS.escape(findingLink.id)}"]`)
+    target?.focus({ preventScroll: true })
+    target?.scrollIntoView({
+      behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+      block: findingLink.target === 'input' ? 'center' : 'start',
+    })
+  }, [findingLink])
 
   useEffect(() => {
     if (!toast) return
@@ -120,16 +163,21 @@ export default function App() {
     return () => window.clearTimeout(timer)
   }, [toast])
 
-  const pii = useMemo(() => redactContractPii(rawText), [rawText])
+  const pii = useMemo(() => redactContractPii(rawText, docTitle), [rawText, docTitle])
   const effectiveText = maskPii ? pii.maskedText : rawText
-  const report = useMemo(() => runDeterministicAudit(effectiveText, category, docTitle), [effectiveText, category, docTitle])
+  const { maskedTitle } = pii
+  const maskedReport = useMemo(() => runDeterministicAudit(pii.maskedText, category, maskedTitle), [pii.maskedText, category, maskedTitle])
+  const report = useMemo(() => maskPii ? maskedReport : runDeterministicAudit(rawText, category, docTitle),
+    [maskPii, maskedReport, rawText, category, docTitle])
+  const ocrPageCount = useMemo(() => getOcrPageCount(rawText), [rawText])
+  const photoInputDisabled = fileLoading || !!ocrProgress || ocrPageCount >= MAX_OCR_PAGES
   const activeAudit = useMemo(() => audits.find(a => a.id === activeAuditId) ?? null, [audits, activeAuditId])
 
   useEffect(() => {
     try {
-      localStorage.setItem(LOCAL_KEY, JSON.stringify({ category, rawText: rawText.slice(0, 60_000), docTitle }))
+      localStorage.setItem(LOCAL_KEY, JSON.stringify({ category, rawText, docTitle, counterparty }))
     } catch { /* ignore */ }
-  }, [category, rawText, docTitle])
+  }, [category, rawText, docTitle, counterparty])
 
   const refreshAudits = useCallback(async () => {
     setLoadingAudits(true)
@@ -166,6 +214,8 @@ export default function App() {
         const res = await cloudApi.getSharedAudit(slug)
         if (cancelled) return
         const s = res.sharedAudit
+        cancelImport()
+        setFindingLink(null)
         setSharedPreview(s)
         setCategory(s.category)
         setDocTitle(s.title)
@@ -182,11 +232,12 @@ export default function App() {
       }
     })()
     return () => { cancelled = true }
-  }, [notify])
+  }, [cancelImport, notify])
 
   const switchCategory = (next: ContractCategory) => {
+    cancelImport()
     setCategory(next)
-    setActiveFindingId(null)
+    setFindingLink(null)
     setAiReview(null)
     setDeadlines(defaultDeadlines(next))
     setHandover(defaultHandoverChecks(next))
@@ -195,12 +246,13 @@ export default function App() {
   const loadSample = (sampleId: string) => {
     const sample = SAMPLE_CONTRACTS.find(s => s.id === sampleId)
     if (!sample) return
+    cancelImport()
     setCategory(sample.category)
     setDocTitle(sample.title)
     setCounterparty(sample.counterparty)
     setRawText(sample.content)
     setAiReview(null)
-    setActiveFindingId(null)
+    setFindingLink(null)
     setActiveAuditId(null)
     setSharedPreview(null)
     setDeadlines(defaultDeadlines(sample.category))
@@ -211,50 +263,83 @@ export default function App() {
 
   const handleDocumentUpload = async (file?: File) => {
     if (!file) return
+    cancelImport()
+    const job = new AbortController()
+    importJob.current = job
     setFileLoading(true)
     try {
       const { text, sourceType } = await extractTextFromDocument(file)
+      if (job.signal.aborted) return
       const detected = detectCategory(text)
       setRawText(text)
       setCategory(detected)
       setDocTitle(file.name.replace(/\.[^.]+$/, ''))
       setCounterparty('')
       setAiReview(null)
-      setActiveFindingId(null)
+      setFindingLink(null)
       setActiveAuditId(null)
+      setSharedPreview(null)
+      setMaskPii(true)
       setDeadlines(defaultDeadlines(detected))
       setHandover(defaultHandoverChecks(detected))
       setEditorMode('highlight')
       notify(`已解析 ${sourceType}（${text.length} 字），自动识别为「${CATEGORY_META[detected].shortLabel}」`)
       if (shellMode === 'miniapp') setMiniTab('report')
     } catch (err) {
-      notify(err instanceof Error ? err.message : '文档读取失败，请重试。')
+      if (!job.signal.aborted) notify(err instanceof Error ? err.message : '文档读取失败，请重试。')
     } finally {
-      setFileLoading(false)
+      if (!job.signal.aborted) setFileLoading(false)
     }
   }
 
-  const handlePhotoOcr = async (file?: File) => {
-    if (!file) return
-    setOcrLoading(true)
+  const handlePhotoOcr = async (files: File[]) => {
+    if (!files.length) return
+    cancelImport()
+    const job = new AbortController()
+    importJob.current = job
+    let body = SAMPLE_CONTRACTS.some(s => s.content === rawText) ? '' : rawText.trimEnd()
+    const newDocument = !body.trim()
+    let lastCategory = newDocument ? null : category
+    let completed = 0
     try {
-      const { dataUrl } = await prepareImageForOcr(file)
-      const res = await cloudApi.ocrImage(dataUrl)
-      const extracted = res.text.trim()
-      const detected = detectCategory(extracted)
-      setRawText(prev => (prev.trim() && prev !== initialSample.content ? `${prev}\n\n--- 拍照 OCR 追加页 ---\n${extracted}` : extracted))
-      setCategory(detected)
-      setDocTitle(file.name.replace(/\.[^.]+$/, '') || '拍照识别合同')
-      setAiReview(null)
-      setActiveFindingId(null)
-      setEditorMode('highlight')
-      notify(`拍照 OCR 识别完成（${extracted.length} 字 · Cloudflare Workers AI）`)
-      if (shellMode === 'miniapp') setMiniTab('report')
+      await recognizePhotoPages(files, getOcrPageCount(body),
+        (page, total) => setOcrProgress(`正在识图第 ${page}/${total} 页…`),
+        section => {
+          if (!completed) {
+            setMaskPii(true)
+            setEditorMode('highlight')
+            setFindingLink(null)
+            setAiReview(null)
+            setActiveAuditId(null)
+            setSharedPreview(null)
+            if (newDocument) {
+              setDocTitle(files[0].name.replace(/\.[^.]+$/, '') || '拍照识别合同')
+              setCounterparty('')
+            }
+          }
+          body = body ? `${body}\n\n${section}` : section
+          setRawText(body)
+          const detected = detectCategory(body)
+          if (detected !== lastCategory) {
+            setCategory(detected)
+            setDeadlines(defaultDeadlines(detected))
+            setHandover(defaultHandoverChecks(detected))
+            lastCategory = detected
+          }
+          completed++
+        }, job.signal)
+      notify(`已拼接 ${completed} 页照片，排雷报告已更新。`)
     } catch (err) {
-      notify(err instanceof ApiError ? err.message : err instanceof Error ? err.message : '拍照 OCR 识别失败，请确保照片清晰后重试。')
+      if (!job.signal.aborted) notify(err instanceof Error ? err.message : '照片识别失败，请重试。')
     } finally {
-      setOcrLoading(false)
+      if (!job.signal.aborted) setOcrProgress('')
     }
+  }
+
+  const onChoosePhotos = (e: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.currentTarget.files ?? [])
+    e.currentTarget.value = ''
+    void handlePhotoOcr(files)
   }
 
   const handleRunAiReview = async () => {
@@ -263,6 +348,7 @@ export default function App() {
       return
     }
     setAiLoading(true)
+    const version = ++reviewVersion.current
     try {
       // ALWAYS send locally redacted PII-masked text to AI!
       const res = await cloudApi.deepReview(
@@ -270,12 +356,13 @@ export default function App() {
         category,
         report.findings.map(f => f.title),
       )
+      if (reviewVersion.current !== version) return
       setAiReview(res.aiReview)
       notify(`AI 深度精审完成（${res.aiReview.provider} · 新增 ${res.aiReview.hiddenRisks.length} 条隐蔽洞见）`)
     } catch (err) {
-      notify(err instanceof ApiError ? err.message : 'AI 精审请求失败，请稍后重试。')
+      if (reviewVersion.current === version) notify(err instanceof ApiError ? err.message : 'AI 精审请求失败，请稍后重试。')
     } finally {
-      setAiLoading(false)
+      if (reviewVersion.current === version) setAiLoading(false)
     }
   }
 
@@ -295,6 +382,26 @@ export default function App() {
     a.remove()
     window.setTimeout(() => URL.revokeObjectURL(url), 10_000)
     notify('已导出《补充协议》修改清单 (.md)')
+  }
+
+  const handleDownloadImage = async () => {
+    if (exporting || !maskedReport.charCount) return
+    setExporting(true)
+    try {
+      await downloadReportImage(maskedReport, maskedTitle)
+      notify('已导出 2× 高清排雷报告 PNG')
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '报告图片导出失败，请重试。')
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  const openVault = () => {
+    if (shellMode === 'miniapp') {
+      setMiniTab('vault')
+      scrollToTop()
+    } else setVaultOpen(true)
   }
 
   const addDeadline = () => {
@@ -353,26 +460,34 @@ export default function App() {
       {/* Import Toolbar + Local PII Privacy Shield */}
       <section className="sg-card sg-editor-card">
         <div className="sg-import-bar">
-          <button type="button" className="sg-btn" disabled={fileLoading} onClick={() => docInputRef.current?.click()}>
+          <button type="button" className="sg-btn" disabled={fileLoading || !!ocrProgress} onClick={() => docInputRef.current?.click()}>
             <FileUp size={14} />{fileLoading ? '解析文档中…' : '上传 TXT/DOCX/PDF'}
           </button>
-          <button type="button" className="sg-btn primary" disabled={ocrLoading} onClick={() => ocrInputRef.current?.click()}>
-            <Camera size={14} />{ocrLoading ? 'AI 识图中…' : '拍照 / 图片 OCR'}
+          <button type="button" className="sg-btn primary" disabled={photoInputDisabled} onClick={() => ocrInputRef.current?.click()}>
+            <Camera size={14} />{ocrProgress ? '识图中…' : ocrPageCount >= MAX_OCR_PAGES ? '已导入 5 页照片' : ocrPageCount ? `续拍第 ${ocrPageCount + 1} 页` : '拍照 OCR'}
+          </button>
+          <button type="button" className="sg-btn" disabled={photoInputDisabled} onClick={() => galleryInputRef.current?.click()}>
+            <Images size={14} />选照片
           </button>
           <button
             type="button"
             className="sg-btn ghost"
             onClick={() => {
+              cancelImport()
               setRawText('')
               setDocTitle('')
+              setSharedPreview(null)
+              setActiveAuditId(null)
+              setCounterparty('')
               setAiReview(null)
-              setActiveFindingId(null)
+              setFindingLink(null)
               setEditorMode('edit')
             }}
           >
             清空重写
           </button>
         </div>
+        <p className="sg-import-note">照片由云端 OCR 识别，每份合同最多 5 页。识别文字会在本地脱敏。</p>
 
         {/* Local PII Redaction Bar */}
         <div className={'sg-pii-bar' + (maskPii ? ' is-on' : '')}>
@@ -423,10 +538,7 @@ export default function App() {
             text={effectiveText}
             findings={report.findings}
             activeFindingId={activeFindingId}
-            onSelectFinding={id => {
-              setActiveFindingId(id)
-              if (shellMode === 'miniapp') setMiniTab('report')
-            }}
+            onSelectFinding={id => selectFinding(id, 'report')}
           />
         ) : (
           <textarea
@@ -435,6 +547,8 @@ export default function App() {
             placeholder="直接粘贴完整合同文本，或点击上方按钮上传 .txt / .docx / .pdf / 拍照 OCR 识别纸质合同…"
             value={rawText}
             onChange={e => {
+              cancelImport()
+              setFindingLink(null)
               setRawText(e.target.value)
               setAiReview(null)
             }}
@@ -465,6 +579,7 @@ export default function App() {
               <button
                 type="button"
                 className="sg-checkbox"
+                aria-label={item.title}
                 aria-pressed={item.checked}
                 onClick={() => setHandover(prev => prev.map(h => (h.id === item.id ? { ...h, checked: !h.checked } : h)))}
               >
@@ -497,6 +612,8 @@ export default function App() {
                 <button
                   type="button"
                   className="sg-checkbox"
+                  aria-label={dl.title}
+                  aria-pressed={dl.done}
                   onClick={() => setDeadlines(prev => prev.map(d => (d.id === dl.id ? { ...d, done: !d.done } : d)))}
                 >
                   {dl.done ? <CheckSquare size={16} /> : <Square size={16} />}
@@ -561,7 +678,7 @@ export default function App() {
         <small>安全分 {sharedPreview.safetyScore} · 高危 {sharedPreview.highRiskCount} · 缺失保护 {sharedPreview.missingCount}</small>
       </div>
       <div className="sg-share-banner-actions">
-        <button type="button" className="sg-btn compact primary" onClick={() => setVaultOpen(true)}>
+        <button type="button" className="sg-btn compact primary" onClick={openVault}>
           <Bookmark size={12} />存入我的档案
         </button>
         <button
@@ -580,111 +697,79 @@ export default function App() {
     </div>
   )
 
-  const miniTabs = [
-    { id: 'input' as const, label: '合同原文', icon: FileText },
-    { id: 'report' as const, label: '排雷报告', icon: Shield },
-    { id: 'guard' as const, label: '留证日历', icon: CalendarClock },
-    { id: 'vault' as const, label: '云端档案', icon: Cloud },
-  ]
+  const mini = shellMode === 'miniapp'
   const miniTabIdx = miniTabs.findIndex(t => t.id === miniTab)
+  const showTab = (tab: MiniTab) => {
+    setMiniTab(tab)
+    scrollToTop()
+  }
 
   return (
     <div className={'sg-app mode-' + shellMode}>
-      <header className="sg-header">
-        <div className="sg-header-inner">
-          <div className="sg-brand">
-            <img src="./signguard.svg" width="34" height="34" alt="" />
-            <div>
-              <h1>SignGuard <span>签前排雷</span></h1>
-              <small>租房 · Offer 竞业 · 装修外包 · 本地脱敏 + Workers AI 双引擎</small>
-            </div>
-          </div>
-
-          <div className="sg-header-actions">
-            <a className="sg-pill-link" href="https://app.roomfit-lab.workers.dev" target="_blank" rel="noreferrer" title="前往 RoomFit 住好房">
-              <Home size={13} /><span>住好房联动</span>
-            </a>
-            <button
-              type="button"
-              className="sg-btn compact"
-              onClick={() => setShellMode(m => (m === 'desktop' ? 'miniapp' : 'desktop'))}
-              title="切换宽屏 / 移动端小程序视图"
-            >
-              {shellMode === 'desktop' ? <><Smartphone size={13} /><span>便携视图</span></> : <><Monitor size={13} /><span>宽屏台</span></>}
-            </button>
-            <button type="button" className="sg-btn compact primary" onClick={() => setVaultOpen(true)}>
-              <Cloud size={13} />
-              <span>{cloudUser ? `档案库 (${audits.length})` : '云端存档'}</span>
-            </button>
-          </div>
-        </div>
-      </header>
-
+      <ShellHeader
+        mini={mini}
+        onSwitch={() => {
+          setShellMode(mini ? 'desktop' : 'miniapp')
+          if (miniTab === 'vault') setVaultOpen(mini)
+          scrollToTop()
+        }}
+        onReset={() => {
+          setFindingLink(null)
+          setEditorMode('highlight')
+          setVaultOpen(false)
+          showTab('report')
+        }}
+        onVault={openVault}
+        onExport={() => void handleDownloadImage()}
+        exportDisabled={exporting || !maskedReport.charCount}
+        progress={ocrProgress}
+      />
       {sharedBanner}
 
-      {shellMode === 'desktop' ? (
-        <main className="sg-workbench">
-          <div className="sg-col-left">
-            {inputPane}
-            {guardPane}
-          </div>
-          <div className="sg-col-right">
+      <main className={mini ? 'sg-mini-wrap' : 'sg-workbench'} aria-label="合同排雷工作台" hidden={mini && miniTab === 'vault'}>
+        <div className="sg-col-left" hidden={mini && miniTab !== 'input' && miniTab !== 'guard'}>
+          <div hidden={mini && miniTab !== 'input'}>{inputPane}</div>
+          <div hidden={mini && miniTab !== 'guard'}>{guardPane}</div>
+        </div>
+        <div className="sg-col-right" hidden={mini && miniTab !== 'report'}>
+          {report.charCount > 0 ? (
             <RiskReportPanel
+              title={maskPii ? maskedTitle : docTitle}
               report={report}
-              activeFindingId={activeFindingId}
-              onSelectFinding={id => {
-                setActiveFindingId(id)
-                setEditorMode('highlight')
-              }}
+              linkedFinding={findingLink}
+              onSelectFinding={id => selectFinding(id, 'input')}
               aiReview={aiReview}
-              aiLoading={aiLoading}
+              aiLoading={aiLoading || !!ocrProgress}
               onRunAiReview={() => void handleRunAiReview()}
               onCopyText={(val, label) => void handleCopy(val, label)}
               onDownloadSupplement={handleDownloadSupplement}
+              onDownloadImage={() => void handleDownloadImage()}
+              exporting={exporting}
             />
-          </div>
-        </main>
-      ) : (
-        <main className="sg-mini-wrap">
-          <div className="sg-mini-scroll">
-            {miniTab === 'input' && inputPane}
-            {miniTab === 'report' && (
-              <RiskReportPanel
-                report={report}
-                activeFindingId={activeFindingId}
-                onSelectFinding={setActiveFindingId}
-                aiReview={aiReview}
-                aiLoading={aiLoading}
-                onRunAiReview={() => void handleRunAiReview()}
-                onCopyText={(val, label) => void handleCopy(val, label)}
-                onDownloadSupplement={handleDownloadSupplement}
-              />
-            )}
-            {miniTab === 'guard' && guardPane}
-          </div>
+          ) : (
+            <section className="sg-card sg-empty-report">
+              <Shield size={28} />
+              <h2>添加合同后查看排雷报告</h2>
+              <p>可以粘贴条款、导入文档或拍摄纸质合同。</p>
+              <button type="button" className="sg-btn primary" onClick={() => {
+                setEditorMode('edit')
+                showTab('input')
+                requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('.sg-textarea')?.focus())
+              }}>添加合同原文</button>
+            </section>
+          )}
+        </div>
+      </main>
 
-          <nav className="sg-mini-tabbar" aria-label="底部导航">
-            <span
-              className="sg-tabbar-pill"
-              aria-hidden="true"
-              style={{ width: 'calc((100% - 10px) / 4)', transform: `translateX(${miniTabIdx * 100}%)` }}
-            />
-            {miniTabs.map(({ id, label, icon: Icon }) => (
-              <button
-                key={id}
-                type="button"
-                aria-pressed={miniTab === id}
-                onClick={() => {
-                  if (id === 'vault') setVaultOpen(true)
-                  else setMiniTab(id)
-                }}
-              >
-                <Icon size={18} strokeWidth={1.7} />
-                <span>{label}</span>
-              </button>
-            ))}
-          </nav>
-        </main>
+      {mini && (
+        <nav className="sg-mini-tabbar" aria-label="底部导航">
+          <span className="sg-tabbar-pill" aria-hidden="true" style={{ transform: `translateX(${miniTabIdx * 100}%)` }} />
+          {miniTabs.map(({ id, label, icon: Icon }) => (
+            <button key={id} type="button" aria-pressed={miniTab === id} onClick={() => showTab(id)}>
+              <Icon size={18} strokeWidth={1.7} /><span>{label}</span>
+            </button>
+          ))}
+        </nav>
       )}
 
       {toast && (
@@ -699,7 +784,7 @@ export default function App() {
 
       <input
         ref={docInputRef}
-        className="sr-only"
+        hidden
         type="file"
         accept=".txt,.md,.docx,.pdf,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain"
         onChange={e => {
@@ -709,19 +794,29 @@ export default function App() {
       />
       <input
         ref={ocrInputRef}
-        className="sr-only"
+        hidden
         type="file"
         accept="image/*"
+        multiple
         capture="environment"
-        onChange={e => {
-          void handlePhotoOcr(e.target.files?.[0])
-          e.target.value = ''
-        }}
+        onChange={onChoosePhotos}
+      />
+      <input
+        ref={galleryInputRef}
+        hidden
+        type="file"
+        accept="image/*"
+        multiple
+        onChange={onChoosePhotos}
       />
 
       <CloudVault
-        open={vaultOpen}
-        onClose={() => setVaultOpen(false)}
+        open={mini ? miniTab === 'vault' : vaultOpen}
+        embedded={mini}
+        onClose={() => {
+          setVaultOpen(false)
+          if (miniTab === 'vault') showTab('report')
+        }}
         user={cloudUser}
         capabilities={capabilities}
         audits={audits}
@@ -729,11 +824,11 @@ export default function App() {
         activeAudit={activeAudit}
         category={category}
         maskedText={pii.maskedText}
-        report={report}
+        report={maskedReport}
         aiReview={aiReview}
         deadlines={deadlines}
         handover={handover}
-        defaultTitle={docTitle}
+        defaultTitle={maskedTitle}
         defaultCounterparty={counterparty}
         onAuthSuccess={user => {
           setCloudUser(user)
@@ -748,6 +843,9 @@ export default function App() {
         }}
         onRefreshAudits={refreshAudits}
         onLoadAudit={detail => {
+          cancelImport()
+          setFindingLink(null)
+          setMaskPii(true)
           setCategory(detail.category)
           setDocTitle(detail.title)
           setCounterparty(detail.counterpartyTag)

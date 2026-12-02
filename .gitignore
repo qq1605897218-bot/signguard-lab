@@ -10,3 +10,5 @@ dist-worker/
 .DS_Store
 Thumbs.db
 *.log
+UPGRADE_*.md
+codex_*.md

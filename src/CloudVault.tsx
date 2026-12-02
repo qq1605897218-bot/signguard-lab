@@ -17,6 +17,7 @@ import {
 
 type Props = {
   open: boolean
+  embedded: boolean
   onClose: () => void
   user: CloudUser | null
   capabilities: AuthCapabilities
@@ -43,6 +44,7 @@ type Props = {
 
 export function CloudVault({
   open,
+  embedded,
   onClose,
   user,
   capabilities,
@@ -111,7 +113,7 @@ export function CloudVault({
   }, [otpCooldown])
 
   useEffect(() => {
-    if (!open) return
+    if (!open || embedded) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !e.defaultPrevented) {
         e.preventDefault()
@@ -120,7 +122,7 @@ export function CloudVault({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [open, onClose])
+  }, [open, embedded, onClose])
 
   const filtered = useMemo(() => {
     const kw = searchText.trim().toLowerCase()
@@ -240,12 +242,12 @@ export function CloudVault({
 
   return (
     <div
-      className="cv-backdrop"
-      role="dialog"
-      aria-modal="true"
+      className={embedded ? 'cv-inline' : 'cv-backdrop'}
+      role={embedded ? 'region' : 'dialog'}
+      aria-modal={embedded ? undefined : true}
       aria-labelledby="sg-vault-title"
       onClick={e => {
-        if (e.target === e.currentTarget) onClose()
+        if (!embedded && e.target === e.currentTarget) onClose()
       }}
     >
       <div className="cv-sheet">
@@ -257,9 +259,9 @@ export function CloudVault({
               <p>已本地脱敏存储于 Cloudflare D1 APAC · 支持发给家人/律师好友复核</p>
             </div>
           </div>
-          <button type="button" className="cv-close" aria-label="关闭云端档案库" onClick={onClose}>
+          {!embedded && <button type="button" className="cv-close" aria-label="关闭云端档案库" onClick={onClose}>
             <X size={16} />
-          </button>
+          </button>}
         </header>
 
         <div className="cv-body">

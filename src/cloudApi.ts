@@ -1,15 +1,14 @@
 import type { AiDeepReview, AuditReport, ContractCategory, DeadlineItem, HandoverCheck } from './types'
 
-const DEFAULT_WORKERS_API = 'https://signguard.roomfit-lab.workers.dev'
 const TOKEN_KEY = 'signguard.cloud.token.v1'
 
 export function resolveApiBase(): string {
-  const envBase = (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_API_BASE
+  const envBase = import.meta.env.VITE_API_BASE
   if (envBase && envBase.trim()) return envBase.trim().replace(/\/+$/, '')
   if (typeof window === 'undefined') return ''
   const host = window.location.hostname
   if (host.endsWith('.workers.dev')) return ''
-  return DEFAULT_WORKERS_API
+  return import.meta.env.SIGNGUARD_PUBLIC_URL
 }
 
 export function getStoredToken(): string | null {
@@ -181,10 +180,11 @@ export const cloudApi = {
       body: JSON.stringify({ maskedText, category, existingRuleTitles }),
     }),
 
-  ocrImage: (imageDataUrl: string) =>
+  ocrImage: (imageDataUrl: string, signal?: AbortSignal) =>
     apiRequest<{ text: string; model: string }>('/api/ai/ocr', {
       method: 'POST',
       body: JSON.stringify({ imageDataUrl }),
+      signal,
     }),
 
   listAudits: (filters?: { category?: string; favorite?: boolean; q?: string }) => {

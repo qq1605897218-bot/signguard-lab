@@ -1,19 +1,22 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   AlertTriangle, Bot, Check, ChevronDown, ChevronUp, ClipboardList, Copy, Download,
-  ExternalLink, MessageSquareQuote, ShieldAlert, ShieldCheck, Sparkles,
+  ImageDown, LocateFixed, MessageSquareQuote, ShieldAlert, ShieldCheck, Sparkles,
 } from 'lucide-react'
 import type { AiDeepReview, AuditReport, ScriptTone } from './types'
 
 type Props = {
+  title: string
   report: AuditReport
-  activeFindingId: string | null
+  linkedFinding: { id: string } | null
   onSelectFinding: (id: string) => void
   aiReview: AiDeepReview | null
   aiLoading: boolean
   onRunAiReview: () => void
   onCopyText: (value: string, label: string) => void
   onDownloadSupplement: () => void
+  onDownloadImage: () => void
+  exporting: boolean
 }
 
 const TONES: { id: ScriptTone; label: string; hint: string }[] = [
@@ -23,40 +26,36 @@ const TONES: { id: ScriptTone; label: string; hint: string }[] = [
 ]
 
 export function RiskReportPanel({
+  title,
   report,
-  activeFindingId,
+  linkedFinding,
   onSelectFinding,
   aiReview,
   aiLoading,
   onRunAiReview,
   onCopyText,
   onDownloadSupplement,
+  onDownloadImage,
+  exporting,
 }: Props) {
   const [tone, setTone] = useState<ScriptTone>('gentle')
-  const [expandedId, setExpandedId] = useState<string | null>(null)
-  const listRef = useRef<HTMLDivElement>(null)
+  const [expandedId, setExpandedId] = useState<string | null>(report.findings[0]?.id ?? null)
 
   useEffect(() => {
-    if (activeFindingId) {
-      setExpandedId(activeFindingId)
-      const card = listRef.current?.querySelector<HTMLElement>(`[data-card-id="${CSS.escape(activeFindingId)}"]`)
-      card?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
-    }
-  }, [activeFindingId])
+    if (linkedFinding) setExpandedId(linkedFinding.id)
+  }, [linkedFinding])
 
-  useEffect(() => {
-    if (!expandedId && report.findings.length > 0) {
-      setExpandedId(report.findings[0].id)
-    }
-  }, [report.findings, expandedId])
-
-  const scoreTone = report.score < 45 ? 'high' : report.score < 75 ? 'warn' : 'ok'
+  const scoreTone = report.score < 45 ? 'high' : report.score < 70 ? 'warn' : 'ok'
   const toneIndex = TONES.findIndex(t => t.id === tone)
 
   return (
-    <div className="sg-report-stack" ref={listRef}>
+    <div className="sg-report-stack">
       {/* Score & Verdict Card */}
       <section className={'sg-card sg-score-card tone-' + scoreTone}>
+        <div className="sg-report-title">
+          <span>合同体检报告</span>
+          <h2>{title || '未命名合同'}</h2>
+        </div>
         <div className="sg-score-top">
           <div className="sg-score-ring" style={{ ['--pct' as string]: `${report.score}%` }}>
             <div>
@@ -65,11 +64,12 @@ export function RiskReportPanel({
             </div>
           </div>
           <div className="sg-score-meta">
-            <span className={'sg-verdict-pill tone-' + scoreTone}>{report.verdict}</span>
-            <h3>
-              检出 <b>{report.highCount}</b> 处高危陷阱 · <b>{report.warnCount}</b> 处注意条款 · <b>{report.missingCount}</b> 项缺失保护
-            </h3>
-            <p>第一层确定性规则引擎毫秒级扫描（0 幻觉），支持点击任意风险查看改写 Diff 与微信话术。</p>
+            <h3>{report.verdict}</h3>
+            <div className="sg-counts">
+              <span>高危 <b>{report.highCount}</b></span>
+              <span>注意 <b>{report.warnCount}</b></span>
+              <span>缺失 <b>{report.missingCount}</b></span>
+            </div>
           </div>
         </div>
 
@@ -96,17 +96,9 @@ export function RiskReportPanel({
           <button type="button" className="sg-btn" onClick={onDownloadSupplement}>
             <Download size={14} />导出 MD
           </button>
-          {report.category === 'rent' && (
-            <a
-              className="sg-btn roomfit-link"
-              href="https://app.roomfit-lab.workers.dev"
-              target="_blank"
-              rel="noreferrer"
-              title="回到 RoomFit 住好房核对上海 16 区均价与 720° 空间布局"
-            >
-              <ExternalLink size={13} />住好房核价
-            </a>
-          )}
+          <button type="button" className="sg-btn" disabled={exporting} onClick={onDownloadImage}>
+            <ImageDown size={14} />{exporting ? '正在生成长图…' : '导出长图 PNG'}
+          </button>
         </div>
       </section>
 
@@ -197,8 +189,8 @@ export function RiskReportPanel({
       {/* Layer 1: Detected Trap Clauses */}
       <section className="sg-section-group">
         <div className="sg-group-title">
-          <h3>已写雷区条款 ({report.findings.length})</h3>
-          <span>点击展开查看原句 Diff 与一键微信话术</span>
+          <h3>已检出的风险条款 ({report.findings.length})</h3>
+          <span>点标题定位原文，展开查看修改建议</span>
         </div>
 
         {report.findings.length === 0 ? (
@@ -212,34 +204,34 @@ export function RiskReportPanel({
         ) : (
           report.findings.map(f => {
             const isOpen = expandedId === f.id
-            const active = activeFindingId === f.id
+            const active = linkedFinding?.id === f.id
             return (
               <article
                 key={f.id}
                 data-card-id={f.id}
+                tabIndex={-1}
                 className={'sg-card sg-risk-card sev-' + f.severity + (active ? ' is-selected' : '')}
               >
-                <button
-                  type="button"
-                  className="sg-risk-head"
-                  aria-expanded={isOpen}
-                  onClick={() => {
-                    setExpandedId(isOpen ? null : f.id)
-                    onSelectFinding(f.id)
-                  }}
-                >
-                  <span className={'sg-risk-icon sev-' + f.severity}>
-                    {f.severity === 'high' ? <ShieldAlert size={15} /> : <AlertTriangle size={15} />}
-                  </span>
-                  <div className="sg-risk-headline">
-                    <div className="sg-risk-tags">
-                      <span className={'sg-sev-chip sev-' + f.severity}>{f.severity === 'high' ? '高危必改' : '注意协商'}</span>
-                      <span className="sg-tag-chip">{f.tag}</span>
-                    </div>
-                    <h4>{f.title}</h4>
-                  </div>
-                  {isOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-                </button>
+                <div className="sg-risk-row">
+                  <button type="button" className="sg-risk-head" title="定位原文" onClick={() => onSelectFinding(f.id)}>
+                    <span className={'sg-risk-icon sev-' + f.severity}>
+                      {f.severity === 'high' ? <ShieldAlert size={15} /> : <AlertTriangle size={15} />}
+                    </span>
+                    <span className="sg-risk-headline">
+                      <span className="sg-risk-tags">
+                        <span className={'sg-sev-chip sev-' + f.severity}>{f.severity === 'high' ? '高危必改' : '注意协商'}</span>
+                        <span className="sg-tag-chip">{f.tag}</span>
+                      </span>
+                      <strong>{f.title}</strong>
+                    </span>
+                    <LocateFixed size={15} />
+                  </button>
+                  <button type="button" className="sg-expand-risk" aria-expanded={isOpen}
+                    aria-label={`${isOpen ? '收起' : '展开'}修改建议 · ${f.title}`}
+                    onClick={() => setExpandedId(isOpen ? null : f.id)}>
+                    {isOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+                  </button>
+                </div>
 
                 {isOpen && (
                   <div className="sg-risk-body">

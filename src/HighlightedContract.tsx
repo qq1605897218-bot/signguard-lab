@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useMemo } from 'react'
 import { AlertTriangle, ShieldAlert } from 'lucide-react'
 import type { RiskFinding } from './types'
 
@@ -9,40 +9,17 @@ type Props = {
   onSelectFinding: (id: string) => void
 }
 
-type Segment =
-  | { kind: 'text'; value: string }
-  | { kind: 'mark'; value: string; finding: RiskFinding }
-
 export function HighlightedContract({ text, findings, activeFindingId, onSelectFinding }: Props) {
-  const containerRef = useRef<HTMLDivElement>(null)
-
-  const segments = useMemo<Segment[]>(() => {
-    if (!text) return []
-    const sorted = [...findings]
-      .filter(f => f.start >= 0 && f.end > f.start && f.end <= text.length)
-      .sort((a, b) => a.start - b.start || b.end - a.end)
-
-    const out: Segment[] = []
-    let cursor = 0
-    for (const f of sorted) {
-      if (f.start < cursor) continue
-      if (f.start > cursor) {
-        out.push({ kind: 'text', value: text.slice(cursor, f.start) })
-      }
-      out.push({ kind: 'mark', value: text.slice(f.start, f.end), finding: f })
-      cursor = f.end
-    }
-    if (cursor < text.length) {
-      out.push({ kind: 'text', value: text.slice(cursor) })
-    }
-    return out
+  const segments = useMemo(() => {
+    const valid = findings.filter(f => f.start >= 0 && f.end > f.start && f.end <= text.length)
+    // Split at every boundary so two rules can point to the same words.
+    const edges = [...new Set([0, text.length, ...valid.flatMap(f => [f.start, f.end])])].sort((a, b) => a - b)
+    return edges.slice(0, -1).map((start, i) => ({
+      start,
+      value: text.slice(start, edges[i + 1]),
+      matches: valid.filter(f => f.start <= start && start < f.end),
+    }))
   }, [text, findings])
-
-  useEffect(() => {
-    if (!activeFindingId || !containerRef.current) return
-    const mark = containerRef.current.querySelector<HTMLElement>(`[data-finding-id="${CSS.escape(activeFindingId)}"]`)
-    mark?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-  }, [activeFindingId])
 
   if (!text.trim()) {
     return (
@@ -53,32 +30,36 @@ export function HighlightedContract({ text, findings, activeFindingId, onSelectF
   }
 
   return (
-    <div className="sg-highlight-doc" ref={containerRef} aria-label="高亮批注原文">
+    <div className="sg-highlight-doc" aria-label="高亮批注原文">
       <div className="sg-highlight-legend">
         <span><ShieldAlert size={13} className="sev-high" />红底：高危必改陷阱</span>
         <span><AlertTriangle size={13} className="sev-warn" />黄底：注意协商条款</span>
-        <small>点击任意高亮句，右侧自动展开条款对比与微信谈判话术</small>
+        <small>点击高亮原句，查看对应的修改建议与谈判话术。</small>
       </div>
       <div className="sg-highlight-body">
-        {segments.map((seg, i) =>
-          seg.kind === 'text' ? (
-            <span key={i}>{seg.value}</span>
-          ) : (
+        {segments.map(seg => {
+          const finding = seg.matches.find(f => f.id === activeFindingId) ?? seg.matches[0]
+          if (!finding) return <span key={seg.start}>{seg.value}</span>
+          return (
             <mark
-              key={seg.finding.id}
-              data-finding-id={seg.finding.id}
-              className={
-                'sg-mark sev-' +
-                seg.finding.severity +
-                (activeFindingId === seg.finding.id ? ' is-active' : '')
-              }
-              title={`${seg.finding.tag}：${seg.finding.title}`}
-              onClick={() => onSelectFinding(seg.finding.id)}
+              key={seg.start}
+              role="button"
+              tabIndex={0}
+              data-finding-id={finding.id}
+              className={`sg-mark sev-${finding.severity}${activeFindingId === finding.id ? ' is-active' : ''}`}
+              title={finding.title}
+              onClick={() => onSelectFinding(finding.id)}
+              onKeyDown={e => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault()
+                  onSelectFinding(finding.id)
+                }
+              }}
             >
               {seg.value}
             </mark>
-          ),
-        )}
+          )
+        })}
       </div>
     </div>
   )

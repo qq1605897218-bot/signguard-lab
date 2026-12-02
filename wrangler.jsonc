@@ -23,7 +23,6 @@
   },
   "vars": {
     "APP_PUBLIC_URL": "https://signguard.roomfit-lab.workers.dev",
-    "ROOMFIT_URL": "https://app.roomfit-lab.workers.dev",
     "ALLOWED_ORIGINS": "https://signguard.roomfit-lab.workers.dev,https://app.roomfit-lab.workers.dev,https://qq1605897218-bot.github.io,http://127.0.0.1:4176,http://localhost:4176,http://localhost:5173"
   },
   "observability": {

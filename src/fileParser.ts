@@ -1,8 +1,4 @@
-import mammoth from 'mammoth'
-import * as pdfjsLib from 'pdfjs-dist'
-import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
-
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
+import { cloudApi } from './cloudApi'
 
 export async function extractTextFromDocument(file: File): Promise<{ text: string; sourceType: string }> {
   const name = file.name.toLowerCase()
@@ -18,6 +14,7 @@ export async function extractTextFromDocument(file: File): Promise<{ text: strin
   }
 
   if (name.endsWith('.docx')) {
+    const { default: mammoth } = await import('mammoth')
     const arrayBuffer = await file.arrayBuffer()
     const result = await mammoth.extractRawText({ arrayBuffer })
     const text = result.value.replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
@@ -26,6 +23,11 @@ export async function extractTextFromDocument(file: File): Promise<{ text: strin
   }
 
   if (name.endsWith('.pdf') || file.type === 'application/pdf') {
+    const [pdfjsLib, { default: pdfWorkerUrl }] = await Promise.all([
+      import('pdfjs-dist'),
+      import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
+    ])
+    pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
     const arrayBuffer = await file.arrayBuffer()
     const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(arrayBuffer) })
     const pdf = await loadingTask.promise
@@ -67,7 +69,11 @@ export async function prepareImageForOcr(file: File): Promise<{ dataUrl: string;
   try {
     const img = new Image()
     img.src = objectUrl
-    await img.decode()
+    try {
+      await img.decode()
+    } catch {
+      throw new Error('浏览器无法读取这张照片，请转换为 JPG 或 PNG。')
+    }
 
     const maxEdge = 1600
     const scale = Math.min(1, maxEdge / Math.max(img.naturalWidth, img.naturalHeight))
@@ -83,9 +89,54 @@ export async function prepareImageForOcr(file: File): Promise<{ dataUrl: string;
     ctx.fillRect(0, 0, width, height)
     ctx.drawImage(img, 0, 0, width, height)
 
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.86)
-    return { dataUrl, width, height }
+    return { dataUrl: canvas.toDataURL('image/jpeg', 0.86), width, height }
   } finally {
     URL.revokeObjectURL(objectUrl)
+  }
+}
+
+export const MAX_OCR_PAGES = 5
+
+// The page markers travel with the contract, including after editing or reloading a draft.
+export function getOcrPageCount(text: string): number {
+  let lastPage = 0
+  for (const match of text.matchAll(/^--- 第 (\d+) 页（拍照 OCR） ---\s*$/gm)) {
+    lastPage = Math.max(lastPage, Number(match[1]))
+  }
+  return lastPage
+}
+
+export async function recognizePhotoPages(
+  files: readonly File[],
+  previousPages: number,
+  onProgress: (page: number, total: number) => void,
+  onPage: (section: string) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const total = previousPages + files.length
+  if (total > MAX_OCR_PAGES) {
+    const remaining = Math.max(0, MAX_OCR_PAGES - previousPages)
+    throw new Error(remaining ? `每份合同最多识别 5 页，请选择最多 ${remaining} 张照片。` : '这份合同已识别 5 页。')
+  }
+
+  for (const [index, file] of files.entries()) {
+    signal?.throwIfAborted()
+    const page = previousPages + index + 1
+    onProgress(page, total)
+    let text: string
+    try {
+      const { dataUrl } = await prepareImageForOcr(file)
+      signal?.throwIfAborted()
+      const result = await cloudApi.ocrImage(dataUrl, signal)
+      text = result.text.trim()
+      if (!text) throw new Error('未识别到文字，请重新拍摄清晰的照片。')
+    } catch (error) {
+      signal?.throwIfAborted()
+      const reason = error instanceof Error ? error.message : '请重试。'
+      const saved = page > 1 ? `前 ${page - 1} 页已保留。` : ''
+      throw new Error(`第 ${page} 页识别失败。${reason} ${saved}请从第 ${page} 页继续上传。`, { cause: error })
+    }
+    signal?.throwIfAborted()
+    onPage(`--- 第 ${page} 页（拍照 OCR） ---\n${text}`)
   }
 }
