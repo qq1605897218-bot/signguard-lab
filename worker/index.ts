@@ -11,9 +11,9 @@ const MAX_AUDIT_BYTES = 320_000
 const MAX_AI_REVIEW_BYTES = 48_000
 const MAX_OCR_BYTES = 4_500_000
 
-const PRIMARY_AI_MODEL = '@cf/qwen/qwen3.8-27b'
-const FALLBACK_AI_MODEL = '@cf/zai-org/glm-4.7-flash'
-const FAST_AI_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast'
+const PRIMARY_REVIEW_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast'
+const FALLBACK_REVIEW_MODEL = '@cf/aisingapore/gemma-sea-lion-v4-27b-it'
+const PRIMARY_OCR_MODEL = '@cf/qwen/qwen3.8-27b'
 const FALLBACK_VISION_MODEL = '@cf/meta/llama-3.2-11b-vision-instruct'
 
 type UserRow = {
@@ -545,8 +545,8 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, cors
         database: 'signguard-lab-db',
         region: 'apac',
         workersAiEnabled: Boolean(env.AI),
-        aiModel: readOptionalSecret(env, 'GEMINI_API_KEY') ? 'gemini-2.5-flash' : PRIMARY_AI_MODEL,
-        ocrModel: PRIMARY_AI_MODEL,
+        aiModel: readOptionalSecret(env, 'GEMINI_API_KEY') ? 'gemini-2.5-flash' : PRIMARY_REVIEW_MODEL,
+        ocrModel: PRIMARY_OCR_MODEL,
         emailOtpEnabled: Boolean(getEmailProvider(env)),
         savedAuditsTotal: row?.audits ?? 0,
       },
@@ -615,7 +615,7 @@ ${maskedText}`
     const geminiKey = readOptionalSecret(env, 'GEMINI_API_KEY')
     let providerName = 'Cloudflare Workers AI'
     let rawOutput = ''
-    let usedModel = PRIMARY_AI_MODEL
+    let usedModel = PRIMARY_REVIEW_MODEL
 
     if (geminiKey) {
       try {
@@ -635,9 +635,9 @@ ${maskedText}`
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },
         ],
-        4096,
+        1400,
         0.15,
-        [PRIMARY_AI_MODEL, FALLBACK_AI_MODEL, FAST_AI_MODEL],
+        [PRIMARY_REVIEW_MODEL, FALLBACK_REVIEW_MODEL],
       )
       rawOutput = cfRes.text
       usedModel = cfRes.model
@@ -710,7 +710,7 @@ ${maskedText}`
       ],
       2048,
       0.05,
-      [PRIMARY_AI_MODEL, FALLBACK_VISION_MODEL],
+      [PRIMARY_OCR_MODEL, FALLBACK_VISION_MODEL],
     )
 
     const extractedText = ocrRes.text.replace(/^```[\w]*\n?/, '').replace(/\n?```$/, '').trim()
