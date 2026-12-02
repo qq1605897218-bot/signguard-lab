@@ -12,7 +12,8 @@ const MAX_AI_REVIEW_BYTES = 48_000
 const MAX_OCR_BYTES = 4_500_000
 
 const PRIMARY_AI_MODEL = '@cf/qwen/qwen3.8-27b'
-const FALLBACK_AI_MODEL = '@cf/google/gemma-4-26b-a4b-it'
+const FALLBACK_AI_MODEL = '@cf/zai-org/glm-4.7-flash'
+const FAST_AI_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast'
 const FALLBACK_VISION_MODEL = '@cf/meta/llama-3.2-11b-vision-instruct'
 
 type UserRow = {
@@ -588,26 +589,22 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, cors
           ? '中国劳动合同 / 录用 Offer / 竞业限制协议'
           : '中国装修 / 预付消费 / 外包接单合同'
 
-    const systemPrompt = `你是资深中国合同签前避坑顾问，专门帮普通租客、打工人和消费者审查${categoryLabel}。
-请只返回合法 JSON，不要输出任何额外解释文字或 Markdown 代码块，结构严格如下：
+    const systemPrompt = `你是资深中国合同签前避坑顾问，专门审查${categoryLabel}。请简明扼要、直接输出严格合法的 JSON（不要输出思考过程、Markdown代码块或多余文字）：
 {
-  "overallComment": "1-2句直白有力的总评（指出最致命的1-2个隐蔽组合坑）",
+  "overallComment": "1-2句直白总评",
   "hiddenRisks": [
     {
       "severity": "high 或 warn",
-      "title": "风险短标题（18字以内）",
-      "quote": "合同原文关键摘录（40字以内）",
-      "analysis": "大白话解释这句为什么坑、会造成什么实际损失（80字以内）",
-      "rewrite": "可直接写进补充协议的修改后条款（100字以内）",
-      "wechatScript": "发给房东/HR/对方的高情商温和微信沟通话术（80字以内）"
+      "title": "风险短标题（16字内）",
+      "quote": "合同原文摘录（36字内）",
+      "analysis": "大白话解释坑点与损失（70字内）",
+      "rewrite": "可直接写入补充协议的改写条款（90字内）",
+      "wechatScript": "发给对方的高情商温和微信话术（70字内）"
     }
   ],
-  "negotiationStrategy": ["谈判顺序建议1", "谈判顺序建议2", "谈判顺序建议3"]
+  "negotiationStrategy": ["谈判顺序1", "谈判顺序2", "谈判顺序3"]
 }
-要求：
-1. 重点挖掘规则引擎可能遗漏的“上下文组合陷阱、文字游戏、隐形免责、不对等条款”，不要机械重复已有基础规则。
-2. hiddenRisks 返回 2 到 4 条最值钱的高质量发现。
-3. 严禁编造不存在的法条编号；保持客观务实。`
+要求：挖掘规则引擎之外的隐蔽组合陷阱、文字游戏与不对等免责，hiddenRisks 返回 2 到 3 条最值钱发现，严禁编造法条编号。`
 
     const userPrompt = `合同类别：${categoryLabel}
 基础规则引擎已检出项（请重点补充此外的隐蔽风险或组合陷阱）：${existingRuleTitles.join('；') || '暂无'}
@@ -638,9 +635,9 @@ ${maskedText}`
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },
         ],
-        1600,
-        0.2,
-        [PRIMARY_AI_MODEL, FALLBACK_AI_MODEL],
+        4096,
+        0.15,
+        [PRIMARY_AI_MODEL, FALLBACK_AI_MODEL, FAST_AI_MODEL],
       )
       rawOutput = cfRes.text
       usedModel = cfRes.model
