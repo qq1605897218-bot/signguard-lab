@@ -11,8 +11,8 @@ const MAX_AUDIT_BYTES = 320_000
 const MAX_AI_REVIEW_BYTES = 48_000
 const MAX_OCR_BYTES = 4_500_000
 
-const PRIMARY_REVIEW_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast'
-const FALLBACK_REVIEW_MODEL = '@cf/aisingapore/gemma-sea-lion-v4-27b-it'
+const PRIMARY_REVIEW_MODEL = '@cf/aisingapore/gemma-sea-lion-v4-27b-it'
+const FALLBACK_REVIEW_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast'
 const PRIMARY_OCR_MODEL = '@cf/qwen/qwen3.8-27b'
 const FALLBACK_VISION_MODEL = '@cf/meta/llama-3.2-11b-vision-instruct'
 
@@ -589,22 +589,25 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, cors
           ? '中国劳动合同 / 录用 Offer / 竞业限制协议'
           : '中国装修 / 预付消费 / 外包接单合同'
 
-    const systemPrompt = `你是资深中国合同签前避坑顾问，专门审查${categoryLabel}。请简明扼要、直接输出严格合法的 JSON（不要输出思考过程、Markdown代码块或多余文字）：
+    const systemPrompt = `你是资深中国企业合同与劳动法/民法典签前避坑顾问，专门帮普通人深度审查${categoryLabel}。请直接输出严格合法的 JSON（不要输出思考过程、Markdown代码块或多余文字）：
 {
-  "overallComment": "1-2句直白总评",
+  "overallComment": "2句一针见血的总评，必须点出最核心的金额失衡或违法硬伤",
   "hiddenRisks": [
     {
       "severity": "high 或 warn",
-      "title": "风险短标题（16字内）",
-      "quote": "合同原文摘录（36字内）",
-      "analysis": "大白话解释坑点与损失（70字内）",
-      "rewrite": "可直接写入补充协议的改写条款（90字内）",
-      "wechatScript": "发给对方的高情商温和微信话术（70字内）"
+      "title": "精准风险标题（18字内）",
+      "quote": "合同原文关键原句摘录（45字内）",
+      "analysis": "大白话解释坑点、比例/金额反差及实际后果（90字内）",
+      "rewrite": "可直接写入《补充协议》的具体修改条款（100字内）",
+      "wechatScript": "发给HR/房东/对方的高情商温和微信沟通话术（90字内）"
     }
   ],
-  "negotiationStrategy": ["谈判顺序1", "谈判顺序2", "谈判顺序3"]
+  "negotiationStrategy": ["具体可执行的第1步谈判策略（含重点条款）", "具体第2步保底留证动作", "具体第3步底线决策建议"]
 }
-要求：挖掘规则引擎之外的隐蔽组合陷阱、文字游戏与不对等免责，hiddenRisks 返回 2 到 3 条最值钱发现，严禁编造法条编号。`
+严格要求：
+1. 重点审查真实合同中最隐蔽的组合陷阱：例如低底薪/初级岗配高额竞业违约金（注意中文大写如壹佰万元）且未写离职补偿标准、培训期间工资计入违约金、离职证明/转社保超15日拖延、未来修订规章制度自动生效、以工作态度单方调薪调岗、发薪3日短异议期、私设罚款与暂停发薪、职务过失全额追偿、过度收集妊娠/遗传病史等。
+2. hiddenRisks 返回 3 到 4 条最值钱的高质量发现，严禁写空洞套话，negotiationStrategy 必须针对本合同具体条款写实操步骤，禁止写“确认合同条款”这类废话。
+3. 严禁编造不存在的法条编号。`
 
     const userPrompt = `合同类别：${categoryLabel}
 基础规则引擎已检出项（请重点补充此外的隐蔽风险或组合陷阱）：${existingRuleTitles.join('；') || '暂无'}
@@ -635,7 +638,7 @@ ${maskedText}`
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },
         ],
-        1400,
+        1800,
         0.15,
         [PRIMARY_REVIEW_MODEL, FALLBACK_REVIEW_MODEL],
       )

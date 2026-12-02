@@ -43,24 +43,54 @@ export function redactContractPii(rawText: string, title?: string): PiiSummary &
   text = text.replace(/(?<!\d)\d{4}(?:[ -]?\d{4}){3}(?:[ -]?\d{1,3})?(?!\d)/g, () => mask('bankCard', '银行卡号'))
   text = text.replace(/(?<!\d)(?:(?:\+?86|0086)[ -]?)?1[3-9]\d[ -]?\d{4}[ -]?\d{4}(?!\d)/g, () => mask('phone', '手机号'))
 
-  // Collect declared names so a repeated signature or reference in prose is masked too.
+  // Mask labeled full residential, hometown, or company addresses (even when no house number appears).
+  text = text.replace(
+    /((?:详细通讯地址|通讯地址|居住地址|家庭住址|常住地址|户籍所在地|户籍地址|联系地址|公司地址|注册地址)[ \t]*[：:][ \t]*)([^\n\r；;]{4,80}?)(?=[ \t]*(?:邮编|邮政编码|电话|联系电话|邮箱|$|\n|\r|；|;))/gu,
+    (full, prefix: string, addr: string) => {
+      if (addr.includes('已脱敏]')) return full
+      return prefix + mask('address', '地址')
+    },
+  )
+
+  // Mask explicit company/employer entity names declared under formal header labels.
+  const entities = new Set<string>()
+  text = text.replace(
+    /((?:单位名称|公司名称|用人单位名称)[ \t]*[：:][ \t]*)([\p{Script=Han}A-Za-z0-9（）()·\-]{2,40}?(?:有限公司|有限责任公司|股份有限公司|合伙企业|事务所|工作室))/gu,
+    (full, prefix: string, entity: string) => {
+      if (entity.includes('已脱敏') || /^上海某|^某/.test(entity)) return full
+      entities.add(entity)
+      return prefix + mask('partyName', '单位名称')
+    },
+  )
+
+  // Mask single-character emergency contact surname without adding 1-char Han to global prose replacement.
+  text = text.replace(
+    /(紧急联系人(?:[ \t]*姓名)?[ \t]*[：:][ \t]*)([\p{Script=Han}])(?=[\s，。、,；;（(）)]|$)/gu,
+    (_, prefix: string) => prefix + mask('partyName', '姓名'),
+  )
+
+  // Collect declared personal names so repeated signatures or prose references are masked too.
   const names = new Set<string>()
   text = text.replace(
-    /((?:甲方|乙方|丙方|出租方|出租人|承租方|承租人|发包方|承包方|受托人|委托人|签约人|签名|房东|租客|员工|劳动者|紧急联系人|联系人|法定代表人|姓名)(?:[（(][^）)\n]{1,16}[）)])?(?:[ \t]*姓名)?[ \t]*[：:][ \t]*)([\p{Script=Han}]{2,6})(?=[\s，。、,；;：（(）)【「]|$)/gu,
+    /((?:甲方|乙方|丙方|出租方|出租人|承租方|承租人|发包方|承包方|受托人|委托人|签约人|签名|房东|租客|员工|劳动者|紧急联系人|联系人|法定代表人|主要负责人|姓名)(?:[（(][^）)\n]{1,16}[）)])?(?:[ \t]*姓名)?[ \t]*[：:][ \t]*)([\p{Script=Han}]{2,6})(?=[\s，。、,；;：（(）)【「]|$)/gu,
     (full, prefix: string, name: string) => {
-      if (/(?:公司|中心|集团|工作室|事务所|团队|物业|机构)$/.test(name) || /^(?:如下|详见|本人|双方|出租人|承租人)$/.test(name)) return full
+      if (/(?:公司|中心|集团|工作室|事务所|团队|物业|机构)$/.test(name) || /^(?:如下|详见|本人|双方|出租人|承租人|用人单位|劳动者)$/.test(name)) return full
       names.add(name)
       return prefix + mask('partyName', '姓名')
     },
   )
-  // Captured names contain Han characters only; longer names take precedence.
+
+  const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  if (entities.size) {
+    const entityRe = new RegExp([...entities].sort((a, b) => b.length - a.length).map(escapeRe).join('|'), 'gu')
+    text = text.replace(entityRe, () => mask('partyName', '单位名称'))
+  }
   const repeatedName = names.size
-    ? new RegExp([...names].sort((a, b) => b.length - a.length).join('|'), 'gu')
+    ? new RegExp([...names].sort((a, b) => b.length - a.length).map(escapeRe).join('|'), 'gu')
     : undefined
   if (repeatedName) text = text.replace(repeatedName, () => mask('partyName', '姓名'))
 
-  // Consume the complete address in one match, including an optional bare final room.
-  // “号” alone requires a street prefix to preserve dates such as “每月15号”.
+  // Consume remaining street/building/room numbers in prose, preserving dates such as “每月15号”.
   text = text.replace(addressPattern, (_, prefix: string | undefined) => (prefix ?? '') + mask('address', '门牌室号'))
 
   const result = { totalMasked: Object.values(counts).reduce((sum, n) => sum + n, 0), counts, maskedText: text }

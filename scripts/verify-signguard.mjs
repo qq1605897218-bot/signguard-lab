@@ -34,7 +34,17 @@ function verifyRedaction(redact) {
   const titled = redact('姓名：顾明远', '顾明远的合同')
   assert.equal(titled.maskedTitle, '[姓名已脱敏]的合同')
   assert.equal(redact(titled.maskedText, titled.maskedTitle).maskedTitle, titled.maskedTitle)
-  console.log('✓ Six PII classes masked completely; contract amounts and dates preserved')
+
+  // Real-world enterprise contract header fields (synthetic test values)
+  const corpHeader = redact([
+    '单位名称：星河样例信息技术有限公司',
+    '法定代表人（主要负责人）：林正',
+    '详细通讯地址：某市某区示例花园',
+    '户籍所在地：某省某市某镇',
+    '紧急联系人姓名：周',
+  ].join('\n'))
+  assert.doesNotMatch(corpHeader.maskedText, /星河样例|林正|示例花园|某省某市|：周/)
+  console.log('✓ Six PII classes + enterprise headers masked completely; contract amounts and dates preserved')
 }
 
 function verifyAudits(engine, samples, redact) {
@@ -86,6 +96,12 @@ function verifyAudits(engine, samples, redact) {
     ['rent', '出租人不得因乙方养宠物而没收全部押金。'],
     ['employment', '公司不得以绩效排名末位为由直接辞退员工。'],
     ['project', '施工方未经甲方书面同意不得转包或分包本工程。'],
+    ['employment', '乙方违反保守商业秘密及竞业限制约定应向甲方赔偿壹佰万元违约金。', 'emp-noncompete-trap'],
+    ['employment', '本合同签订时及之后修订和新增的规章制度、员工手册和竞业协议作为本合同附件。', 'emp-future-rules-blank-check'],
+    ['employment', '甲方应于乙方移交完毕后一个月内支付工资，并于上述手续办理完毕之后的一月内提供辞职证明文件。', 'emp-exit-cert-delay'],
+    ['employment', '甲方支付的培训总费用包括培训费+培训期间甲方支付给乙方的工资+差旅费。', 'emp-training-penalty'],
+    ['employment', '员工对劳动报酬有异议应在发薪后3个工作日之内提出，逾期视为足额支付。', 'emp-salary-objection-window'],
+    ['employment', '违反保密条款公司有权给予警告、罚款、降职等处罚。', 'emp-illegal-fines-deduct'],
   ]
   for (const [category, text, ruleId] of clauses) {
     assert.deepEqual(engine.runDeterministicAudit(text, category).findings.map(f => f.ruleId), ruleId ? [ruleId] : [], text)
