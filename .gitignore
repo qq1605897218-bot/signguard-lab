@@ -1,0 +1,12 @@
+node_modules/
+dist/
+dist-worker/
+.wrangler/
+.dev.vars
+.env
+.env.*
+*.local
+*.tsbuildinfo
+.DS_Store
+Thumbs.db
+*.log

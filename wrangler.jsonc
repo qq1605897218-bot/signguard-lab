@@ -1,0 +1,40 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "signguard",
+  "main": "./worker/index.ts",
+  "compatibility_date": "2026-12-02",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "signguard-lab-db",
+      "database_id": "e4edc828-932f-45f9-92d7-d3fcd19e38f0",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "ai": {
+    "binding": "AI"
+  },
+  "vars": {
+    "APP_PUBLIC_URL": "https://signguard.roomfit-lab.workers.dev",
+    "ROOMFIT_URL": "https://app.roomfit-lab.workers.dev",
+    "ALLOWED_ORIGINS": "https://signguard.roomfit-lab.workers.dev,https://app.roomfit-lab.workers.dev,https://qq1605897218-bot.github.io,http://127.0.0.1:4176,http://localhost:4176,http://localhost:5173"
+  },
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.1
+    }
+  }
+}
